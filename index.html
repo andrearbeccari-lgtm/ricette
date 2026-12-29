@@ -204,6 +204,28 @@ dialog#cucina[open]{display:flex; flex-direction:column}
 .cpiede .btn{flex:1 1 0; min-width:0; min-height:56px; font-size:1rem; padding:0 8px; white-space:nowrap}
 .cpiede .btn:disabled{opacity:.35}
 /* lista della spesa */
+/* ricalcolo da un ingrediente: la bilancia in fondo alla riga e la sua finestra. La finestra sta
+   in alto, cosi' la tastiera del telefono non la copre */
+ul.ing li.scal{position:relative; padding-right:48px}
+.bil{position:absolute; right:0; top:0; bottom:0; width:44px; min-height:36px; border:none; background:none; color:inherit; font-size:1.05rem; opacity:.6; cursor:pointer; padding:0}
+.bil:hover,.bil:focus-visible{opacity:1}
+ul.ing li.partenza .ditem{font-weight:700; color:var(--accent)}
+.porz .dosi{flex-basis:100%; line-height:1.45}
+.porz .dosi .linkbtn{padding:8px 0}
+dialog#dose{border:1px solid var(--border); border-radius:18px; background:var(--bg2); color:var(--text); width:min(420px,94vw); max-height:88dvh; overflow:auto; margin-top:max(6dvh, env(safe-area-inset-top)); padding:18px 20px}
+dialog#dose::backdrop{background:rgba(10,8,6,.6)}
+#dose h3{font-family:var(--serif); margin:0 0 4px; font-size:1.25rem}
+#dose p{margin:0 0 12px; color:var(--muted); font-size:.95rem; line-height:1.45}
+#dose p b{color:var(--text)}
+#dose .dn{display:flex; align-items:center; gap:10px; margin-bottom:12px}
+#dose .dn input{width:7.5em; flex:none; font:inherit; font-size:1.3rem; padding:10px 14px; border-radius:12px; border:1px solid var(--border); background:var(--panel); color:var(--text)}
+#dose .dn span{min-width:0; overflow-wrap:anywhere}
+#dose .dscelta{display:block; padding:8px 0; font-size:1rem; cursor:pointer}
+#dose .dscelta input{width:20px; height:20px; margin:0 10px 0 0; vertical-align:-4px; accent-color:var(--accent)}
+#dose .dante{min-height:2.9em; color:var(--text)}
+#dose .dpiede{display:flex; gap:10px; justify-content:flex-end}
+#dose .dpiede .btn[disabled]{opacity:.45; cursor:default}
+.cdosi{font-size:.95rem !important; color:var(--muted); line-height:1.45 !important; margin-top:14px !important}
 dialog#spesa{padding:0; border:1px solid var(--border); border-radius:18px; background:var(--bg2); color:var(--text); width:min(560px,94vw); max-height:88dvh}
 dialog#spesa[open]{display:flex; flex-direction:column}
 dialog#spesa::backdrop{background:rgba(10,8,6,.6)}
@@ -663,6 +685,7 @@ footer{max-width:1200px; margin:0 auto; padding:20px 24px calc(40px + env(safe-a
 <dialog id="lightbox" aria-label="Foto a tutto schermo"><img alt=""></dialog>
 <dialog id="cucina" aria-label="Modalità cucina"></dialog>
 <dialog id="spesa" aria-label="Lista della spesa"></dialog>
+<dialog id="dose" aria-labelledby="doseT"></dialog>
 <div class="avviso" id="avvisoVersione" hidden>È disponibile una versione aggiornata. <button class="btn" id="ricaricaBtn">Aggiorna</button></div>
 <div class="hint" id="hintHome" hidden>
   <button id="hintClose" aria-label="Chiudi">✕</button>
@@ -1392,7 +1415,8 @@ function accorda(resto, q){
     return m;
   });
 }
-function scaleTxt(t, f){
+// testaMia: la quantita' scritta da chi cucina, che resta com'e' (vedi "ricalcolo da un ingrediente")
+function scaleTxt(t, f, testaMia){
   if (Math.abs(f - 1) < 1e-9) return t;
   const q = n => fmtQ(valQ(n) * f);
   const testa = t.match(RX_TESTA);
@@ -1400,7 +1424,7 @@ function scaleTxt(t, f){
     const [tutto, pre, a, sep, b] = testa;
     const ultimo = valQ(b || a) * f;
     const resto = accorda(t.slice(tutto.length), ultimo).replace(RX_UNITA, (m, n, sp) => q(n) + sp);
-    return pre + q(a) + (b ? sep + q(b) : '') + resto;
+    return (testaMia ? testaMia : pre + q(a) + (b ? sep + q(b) : '')) + resto;
   }
   // nessuna quantita' in testa ("Scorza di 1 limone"): si ricalcola il primo numero
   // che non sia una misura (gradi, centimetri, percentuali) e poi quelli seguiti da un'unita'
@@ -1411,6 +1435,110 @@ function scaleTxt(t, f){
             fatto = true;
             return q(n1) + (n2 ? sep + q(n2) : '') + (parola ? accorda(parola, valQ(n2 || n1) * f) : '');
           });
+}
+/* ============ ricalcolo da un ingrediente: "ho 7 uova" ============
+   La bilancia accanto a un ingrediente chiede quanto se ne ha e porta tutta la ricetta a quella
+   misura. Il fattore resta esatto (7/3, non "9 porzioni") e vale per scheda, cucina, spesa e
+   stampa. Si ricorda sul dispositivo (`ricetteDosi`) per le stesse 36 ore delle spunte, cosi'
+   chi riapre la ricetta a meta' lavoro non si ritrova con 3 uova. + e − tornano alle porzioni
+   intere. Niente bilancia sulle dosi "a occhio" (pizzico, spicchio, cucchiaino, bustina…) e
+   sugli intervalli (3–4 tuorli): da li' un fattore non avrebbe senso. */
+const NO_BILANCIA = /^(?:di )?(?:pizzic|pres[ae]\b|presin|pugn|gocc|ciuff|fil[oi]\b|ramett|manciat|noc[ei] di|cm\b|dit[ao]\b|fogli|spicchi|stecc|scorz|cucchiain|bustin|fial|bacch|sem[ei]\b)/i;
+function doseDi(item){
+  const m = item.match(RX_TESTA);
+  if (!m || m[4]) return null;
+  const resto = testoSemplice(item.slice(m[0].length)), q = valQ(m[2]);
+  // il nome breve: "g di farina 00", senza parentesi, aggiunte e spiegazioni
+  const nome = resto.split(/\s*[(,+]|\s+per\s+/)[0].trim();
+  if (!nome || !(q > 0) || NO_BILANCIA.test(nome)) return null;
+  // stesso ingrediente su piu' righe: uova, tuorli e albumi restano tre cose diverse
+  const u = norm(nome).match(/^(uov|tuorl|album)/);
+  return {q, nome, chiave: u ? u[1] : norm(nome)};
+}
+let doseDa = null;            // {f, k, q, item, testo}: k e' la riga scelta, -1 se vale "in tutto"
+const fattore = () => doseDa ? doseDa.f : porzCur / (+cur.porzioni || 1);
+const ricalcolate = () => Math.abs(fattore() - 1) > 1e-9;
+const porzEsatte = f => f * (+cur.porzioni || 1);
+function scriviPorz(f){       // "circa 9": con un fattore esatto le porzioni di rado sono intere
+  const x = porzEsatte(f), n = x >= 3 ? Math.round(x) : Math.max(.5, Math.round(x * 2) / 2);
+  return (Math.abs(x - n) < 1e-6 ? '' : 'circa ') + fmtQ(n);
+}
+const quantePorz = () => { const p = doseDa ? scriviPorz(doseDa.f) : String(porzCur); return p + (p === '1' ? ' porzione' : ' porzioni'); };
+const scriviNum = q => String(Math.round(q * 1000) / 1000).replace('.', ',');
+const doseRiga = (i, k) => scaleTxt(i.item, fattore(), doseDa && doseDa.k === k ? scriviNum(doseDa.q) : '');
+function leggiNum(t){
+  t = String(t).trim().replace(/\s+/g, ' ');
+  if (/^\d{1,3}\.\d{3}$/.test(t)) return +t.replace('.', '');          // 1.000 = mille
+  const m = t.match(/^(\d+)? ?([½¼¾⅓⅔]|\d+ ?\/ ?\d+)$/);
+  if (m) return (+m[1] || 0) + valQ(m[2]);
+  return /^\d{1,6}(?:[.,]\d{1,3})?$/.test(t) ? parseFloat(t.replace(',', '.')) : NaN;
+}
+function dosiTutte(){
+  const s = store('ricetteDosi'), v = s && typeof s === 'object' && !Array.isArray(s) ? s : {};
+  for (const id in v) if (!v[id] || Date.now() - (v[id].t || 0) > SPUNTE_ORE * 36e5) delete v[id];
+  return v;
+}
+function impostaDose(x){
+  doseDa = x;
+  const v = dosiTutte();
+  if (x) v[cur.id] = {...x, t:Date.now()}; else delete v[cur.id];
+  store('ricetteDosi', v);
+}
+// se nel frattempo la ricetta e' stata corretta, la riga non corrisponde piu' e si riparte dalle dosi originali
+function doseSalvata(r){
+  const x = dosiTutte()[r.id];
+  return x && x.f > 0 && isFinite(x.f) && r.ingredienti.some(i => i.item === x.item) && (x.k < 0 || (r.ingredienti[x.k] || {}).item === x.item) ? x : null;
+}
+let doseScelta = null;        // l'ingrediente della finestra aperta
+function apriDose(k){
+  const item = cur.ingredienti[k].item, d = doseDi(item); if (!d) return;
+  const uguali = cur.ingredienti.filter(i => { const m = i.item && i.item.match(RX_TESTA); if (!m) return false;
+    const x = doseDi(i.item.replace(m[0], m[2])); return x && x.chiave === d.chiave; });
+  // il totale si propone solo se tutte le righe hanno una dose certa
+  const tutte = uguali.length > 1 && uguali.every(i => doseDi(i.item)) ? uguali.reduce((a, i) => a + doseDi(i.item).q, 0) : 0;
+  const nome = q => accorda(' ' + d.nome, q).trim(), dose = q => esc(fmtQ(q) + ' ' + nome(q));
+  doseScelta = {k, item, d, tutte, nome};
+  $('#dose').innerHTML = `<form method="dialog">
+    <h3 id="doseT">Quanto ne hai?</h3>
+    <p>La ricetta chiede <b>${dose(tutte || d.q)}</b>${tutte ? ' in tutto, su ' + uguali.length + ' righe' : ''}.</p>
+    <div class="dn"><input id="doseN" type="text" inputmode="decimal" autocomplete="off" enterkeyhint="done" maxlength="9" aria-label="Quantità che hai: ${esc(nome(2))}"><span>${esc(nome(2))}</span></div>
+    ${tutte ? `<label class="dscelta"><input type="radio" name="dove" value="tutto" checked>in tutto (la ricetta ne usa ${esc(fmtQ(tutte))})</label>
+    <label class="dscelta"><input type="radio" name="dove" value="qui">solo per questa riga (${esc(fmtQ(d.q))})</label>` : ''}
+    <p class="dante" id="doseP" aria-live="polite"></p>
+    <div class="dpiede"><button type="button" class="btn" data-d="no">Annulla</button><button class="btn forte" data-d="ok" disabled>Ricalcola</button></div></form>`;
+  $('#dose').showModal();
+  $('#doseN').focus();
+}
+function leggiDose(){
+  const s = doseScelta, q = leggiNum($('#doseN').value), qui = !s.tutte || $('#dose input[value="qui"]').checked;
+  const f = q / (qui ? s.d.q : s.tutte);
+  return q > 0 && f >= .001 && f <= 50 ? {q, f, qui} : null;
+}
+function anteprimaDose(){
+  const x = leggiDose(), p = $('#doseP');
+  $('#dose [data-d="ok"]').disabled = !x;
+  if (!x){ p.textContent = $('#doseN').value.trim() ? 'Scrivi un numero, per esempio 7 oppure 1,5.' : ''; return; }
+  const altri = cur.ingredienti.filter(i => i.item && i.item !== doseScelta.item && doseDi(i.item)).slice(0, 2)
+    .map(i => testoSemplice(scaleTxt(i.item, x.f)).split(/\s*[(,]/)[0]);
+  p.innerHTML = `<b>${esc(scriviPorz(x.f))} porzioni</b>${altri.length ? ': ' + esc(altri.join(', ')) + '…' : ''}`;
+}
+$('#dose').addEventListener('input', anteprimaDose);
+$('#dose').addEventListener('submit', e => {
+  e.preventDefault();
+  const x = leggiDose(); if (!x) return;
+  const s = doseScelta;
+  $('#dose').close();
+  if (Math.abs(x.f - 1) < 1e-9) dosiOriginali();
+  else impostaDose({f:x.f, k:x.qui ? s.k : -1, q:x.q, item:s.item, testo:scriviNum(x.q) + ' ' + s.nome(x.q)});
+  renderDetail();
+  const b = $('#detail').querySelector('.dcol.left [data-dose="' + s.k + '"]'); if (b) b.focus({preventScroll:true});
+});
+$('#dose').addEventListener('click', e => { if (e.target === $('#dose') || e.target.closest('[data-d="no"]')) $('#dose').close(); });
+function dosiOriginali(){ impostaDose(null); porzCur = +cur.porzioni || 1; }
+function cambiaPorz(d){
+  if (doseDa){ const x = porzEsatte(doseDa.f); porzCur = d > 0 ? Math.floor(x + 1e-9) + 1 : Math.ceil(x - 1e-9) - 1; impostaDose(null); }
+  else porzCur += d;
+  porzCur = Math.max(1, porzCur);
 }
 function donut(r){
   const kp = 4 * r.proteine, kc = 4 * r.carboidrati, kg = 9 * r.grassi, tot = kp + kc + kg || 1;
@@ -1479,7 +1607,7 @@ function aggiornaNote(){
   $('#noteBtn').textContent = 'Invia le mie note (' + n + ')';
 }
 function renderDetail(){
-  const r = cur, f = porzCur / (+r.porzioni || 1), d = $('#detail');
+  const r = cur, d = $('#detail');
   fissaNota();
   // cosa non deve cambiare ridisegnando la stessa ricetta: la scheda aperta (Ingredienti o
   // Preparazione), la descrizione allargata, il menu "Altro", il pulsante su cui si era
@@ -1496,8 +1624,13 @@ function renderDetail(){
   const m = mie[r.id] || {}, voto = votoDi(r), fatta = fattaDi(r);
   const obs = 'obsidian://open?vault=' + encodeURIComponent('Libro di Ricette') +
     '&file=' + encodeURIComponent('Ricette/' + r.file.replace(/\.md$/, ''));
-  const elenco = r.ingredienti.map(i =>
-    i.sub ? `<li class="sub">${md(i.sub)}</li>` : `<li>${md(scaleTxt(i.item, f))}</li>`).join('');
+  const elenco = r.ingredienti.map((i, k) => {
+    if (i.sub) return `<li class="sub">${md(i.sub)}</li>`;
+    const testo = doseRiga(i, k);
+    return doseDi(i.item)
+      ? `<li class="scal${doseDa && doseDa.k === k ? ' partenza' : ''}"><span class="ditem">${md(testo)}</span><button class="bil" data-dose="${k}" title="Ne ho una quantità diversa" aria-label="Ricalcola le dosi partendo da: ${esc(testoSemplice(testo))}">⚖️</button></li>`
+      : `<li>${md(testo)}</li>`;
+  }).join('');
   const azzera = '<button class="linkbtn azzera" data-act="azzera" hidden>togli le spunte</button>';
   const lblContinua = continua ? '🗂️ Torna alle schede' : '📜 Pagina continua';
   d.innerHTML = `
@@ -1535,10 +1668,12 @@ function renderDetail(){
     <div class="dcol left">
       <h4 class="sec sec-ing">Ingredienti</h4>
       <div class="porz">Porzioni:
-        <button class="iconbtn" data-act="porz-" title="meno" aria-label="Una porzione in meno">−</button><b>${porzCur}</b>
+        <button class="iconbtn" data-act="porz-" title="meno" aria-label="Una porzione in meno">−</button><b>${doseDa ? scriviPorz(doseDa.f) : porzCur}</b>
         <button class="iconbtn" data-act="porz+" title="più" aria-label="Una porzione in più">+</button>
-        ${Math.abs(f - 1) > 1e-9 ? '<span>(dosi ricalcolate)</span>' : ''}
         ${azzera}
+        <span class="dosi">${ricalcolate()
+          ? `Dosi ricalcolate${doseDa ? ' per <b>' + esc(doseDa.testo) + '</b>' : ''} · <button class="linkbtn" data-act="originali">dosi originali</button><br>Tempi, teglia e quantità scritte nei passaggi non cambiano.`
+          : r.ingredienti.some(i => i.item && doseDi(i.item)) ? 'Ne hai di più o di meno? Tocca ⚖️' : ''}</span>
       </div>
       <ul class="ing">${elenco}</ul>
       ${r.kcal ? `<h4 class="sec">Nutrizione</h4>
@@ -1585,7 +1720,7 @@ function renderDetail(){
   </div>
   <button class="ingbtn" data-act="ingpanel" aria-label="Mostra gli ingredienti">🧺 Ingredienti · ${r.ingredienti.filter(i => !i.sub).length}</button>
   <div class="ingpanel" role="region" aria-label="Ingredienti">
-    <div class="iphead"><b>Ingredienti<small>${porzCur} porzioni</small></b>
+    <div class="iphead"><b>Ingredienti<small>${quantePorz()}</small></b>
       <button class="iconbtn" data-act="ingpanel" aria-label="Chiudi gli ingredienti">✕</button></div>
     <ul class="ing">${elenco}</ul>
   </div>
@@ -1610,7 +1745,7 @@ function renderDetail(){
 }
 /* la ricetta impaginata per la carta (vedi "stampa" nello stile): stesse dosi della scheda */
 function riempiStampa(){
-  const r = cur, f = porzCur / (+r.porzioni || 1), m = mie[r.id] || {};
+  const r = cur, m = mie[r.id] || {};
   const dati = [+r.tempoPrep ? 'preparazione ' + durata(+r.tempoPrep) : '', +r.tempoCottura ? 'cottura ' + durata(+r.tempoCottura) : 'senza cottura',
     r.tempoRiposo ? 'riposo ' + durata(r.tempoRiposo) : '', r.resa || '', 'difficoltà ' + r.difficolta, 'costo ' + r.costo].filter(Boolean).join(' · ');
   const allergeni = (r.allergeni.length ? 'Allergeni: ' + r.allergeni.join(', ').replace(/-/g, ' ') : 'Nessun allergene dichiarato') +
@@ -1624,9 +1759,9 @@ function riempiStampa(){
     ${r.descrizione ? `<p class="st-desc">${md(r.descrizione)}</p>` : ''}
     <p class="st-dati">${esc(dati)}</p>
     <p class="st-dati">${esc(allergeni)}</p>
-    <h2>Ingredienti <span class="st-porz">· per ${porzCur} ${porzCur === 1 ? 'porzione' : 'porzioni'}${Math.abs(f - 1) > 1e-9 ? ' (dosi ricalcolate)' : ''}</span></h2>
-    <ul class="st-ing">${r.ingredienti.map(i =>
-      i.sub ? `<li class="sub">${md(i.sub)}</li>` : `<li>${md(scaleTxt(i.item, f))}</li>`).join('')}</ul>
+    <h2>Ingredienti <span class="st-porz">· per ${quantePorz()}${ricalcolate() ? ' (dosi ricalcolate' + (doseDa ? ' per ' + esc(doseDa.testo) : '') + ')' : ''}</span></h2>
+    <ul class="st-ing">${r.ingredienti.map((i, k) =>
+      i.sub ? `<li class="sub">${md(i.sub)}</li>` : `<li>${md(doseRiga(i, k))}</li>`).join('')}</ul>
     <h2>Preparazione</h2>
     <ol class="st-prep">${r.preparazione.map(p => `<li>${md(p)}</li>`).join('')}</ol>
     ${altro('Varianti', r.varianti)}${altro('Note', r.note)}
@@ -1637,7 +1772,7 @@ function riempiStampa(){
 const ridotto = matchMedia('(prefers-reduced-motion: reduce)');
 let cardAperta = null, navInterna = false;
 function openDetail(r){
-  cur = r; porzCur = +r.porzioni || 1;
+  cur = r; porzCur = +r.porzioni || 1; doseDa = doseSalvata(r);
   delete $('#detail').dataset.id;                     // scheda aperta da capo: si riparte dagli ingredienti
   $('#detail').classList.remove('ip-open', 'mostra-ib');
   document.documentElement.classList.add('stampa-ricetta');      // da ora "Stampa" stampa la ricetta
@@ -1674,6 +1809,7 @@ function route(){
   else {
     if ($('#lightbox').open) $('#lightbox').close();
     if ($('#cucina').open) $('#cucina').close();
+    if ($('#dose').open) $('#dose').close();
     if (d.open) d.close();
   }
 }
@@ -2039,6 +2175,8 @@ $('#detail').addEventListener('click', e => {
   if (sim){ e.preventDefault(); history.replaceState(null, '', '#/r/' + sim.dataset.simile); route(); return; }
   const descr = e.target.closest('.dhead .desc');
   if (descr){ descr.classList.toggle('tutta'); return; }
+  const bil = e.target.closest('[data-dose]');       // prima della spunta: la bilancia sta dentro la riga
+  if (bil) return apriDose(+bil.dataset.dose);
   const li = e.target.closest('ul.ing li:not(.sub), ol.prep li');
   if (li){
     const lista = li.parentElement;
@@ -2070,8 +2208,9 @@ $('#detail').addEventListener('click', e => {
     $('#detail').classList.remove('ip-open', 'mostra-ib'); renderDetail();
   }
   else if (act === 'ingpanel') $('#detail').classList.toggle('ip-open');
-  else if (act === 'porz+'){ porzCur++; renderDetail(); }
-  else if (act === 'porz-'){ if (porzCur > 1) porzCur--; renderDetail(); }
+  else if (act === 'porz+'){ cambiaPorz(1); renderDetail(); }
+  else if (act === 'porz-'){ cambiaPorz(-1); renderDetail(); }
+  else if (act === 'originali'){ dosiOriginali(); renderDetail(); }
   else if (act === 'wake') toggleWakeLock();
   else if (act === 'pref') cambiaPreferita(cur);
   else if (act === 'spesa') aggiungiAllaSpesa(b);
@@ -2194,10 +2333,9 @@ function salvaSpesa(){
   $('#spesaConta').hidden = n === 0; $('#spesaConta').textContent = n;
 }
 function aggiungiAllaSpesa(btn){
-  const f = porzCur / (+cur.porzioni || 1);
-  const voci = cur.ingredienti.filter(i => i.item).map(i => ({t: testoSemplice(scaleTxt(i.item, f)), ok: false}));
+  const voci = cur.ingredienti.map((i, k) => i.item ? {t: testoSemplice(doseRiga(i, k)), ok: false} : null).filter(Boolean);
   listaSpesa = listaSpesa.filter(x => x.id !== cur.id);
-  listaSpesa.push({id: cur.id, titolo: cur.titolo, porzioni: porzCur, voci});
+  listaSpesa.push({id: cur.id, titolo: cur.titolo, porzioni: doseDa ? scriviPorz(doseDa.f) : porzCur, da: doseDa ? doseDa.testo : '', voci});
   salvaSpesa();
   conferma(btn, btn && btn.closest('.dbar') ? '✓ Aggiunta' : '✓ Aggiunta alla lista');
 }
@@ -2205,7 +2343,7 @@ function renderSpesa(){
   $('#spesa').innerHTML = `
     <div class="stesta"><h3>🛒 Lista della spesa</h3><button class="iconbtn" data-s="chiudi" aria-label="Chiudi la lista">✕</button></div>
     <div class="scorpo">${listaSpesa.length ? listaSpesa.map((x, i) => `
-      <h4><span>${esc(x.titolo)} <small>· ${x.porzioni} porzioni</small></span><button class="linkbtn" data-s="togli" data-i="${i}">togli</button></h4>
+      <h4><span>${esc(x.titolo)} <small>· ${esc(x.porzioni)} porzioni${x.da ? ', per ' + esc(x.da) : ''}</small></span><button class="linkbtn" data-s="togli" data-i="${i}">togli</button></h4>
       <ul>${x.voci.map((v, j) => `<li class="${v.ok ? 'ok' : ''}" data-i="${i}" data-j="${j}">${esc(v.t)}</li>`).join('')}</ul>`).join('')
       : '<p class="vuota">La lista è vuota.<br>Apri una ricetta e tocca «Nella lista della spesa».</p>'}</div>
     ${listaSpesa.length ? `<div class="spiede">
@@ -2214,7 +2352,7 @@ function renderSpesa(){
       <button class="btn" data-s="svuota">Svuota</button></div>` : ''}`;
 }
 function testoSpesa(){
-  return listaSpesa.map(x => x.titolo + ' (' + x.porzioni + ' porzioni)\n' +
+  return listaSpesa.map(x => x.titolo + ' (' + x.porzioni + ' porzioni' + (x.da ? ', per ' + x.da : '') + ')\n' +
     x.voci.filter(v => !v.ok).map(v => '- ' + v.t).join('\n')).join('\n\n');
 }
 $('#spesaBtn').addEventListener('click', () => { renderSpesa(); $('#spesa').showModal(); });
@@ -2275,7 +2413,7 @@ function aggiornaTimer(){
 }
 setInterval(() => { if (timers.length) aggiornaTimer(); }, 500);
 function renderCucina(){
-  const r = cur, n = r.preparazione.length, f = porzCur / (+r.porzioni || 1);
+  const r = cur, n = r.preparazione.length;
   const testo = r.preparazione[passo], sec = tempoNelPasso(testo);
   const fatti = spunte(r.id).i;                     // gli ingredienti gia' spuntati nella scheda
   $('#cucina').innerHTML = `
@@ -2285,8 +2423,9 @@ function renderCucina(){
     <div class="ctimer"></div>
     ${vistaIng
       ? `<div class="cing"><ul>${r.ingredienti.map((i, k) => i.sub ? `<li class="sub">${md(i.sub)}</li>`
-          : `<li data-ing="${k}" class="${fatti.has(k) ? 'done' : ''}">${md(scaleTxt(i.item, f))}</li>`).join('')}</ul></div>`
+          : `<li data-ing="${k}" class="${fatti.has(k) ? 'done' : ''}">${md(doseRiga(i, k))}</li>`).join('')}</ul></div>`
       : `<div class="cpasso"><p>${md(testo)}</p>
+          ${ricalcolate() && testo.search(RX_UNITA) >= 0 ? '<p class="cdosi">Hai ricalcolato le dosi: le quantità scritte qui sono quelle originali. Guarda 🧺 Ingredienti.</p>' : ''}
           ${sec ? `<button class="btn avvia" data-c="timer" data-sec="${sec}">⏱️ Avvia il timer: ${mmss(sec)}</button>` : ''}</div>`}
     <div class="cpiede">
       <button class="btn" data-c="indietro" ${passo === 0 || vistaIng ? 'disabled' : ''}>◀ Indietro</button>
@@ -2405,7 +2544,7 @@ if ('serviceWorker' in navigator && location.protocol.startsWith('http')){
     $('#statoOffline').textContent = 'foto scaricate: il ricettario funziona senza rete';
   });
   // chi tiene il sito aperto a lungo (dall'icona non c'e' il tasto ricarica) viene avvisato se esce una versione nuova
-  const VERSIONE_PAGINA = '311c0a1ae2';
+  const VERSIONE_PAGINA = '60a08e5407';
   let ultimoControllo = Date.now();
   const controllaVersione = async () => {
     if (document.visibilityState !== 'visible' || Date.now() - ultimoControllo < 30 * 60 * 1000) return;
