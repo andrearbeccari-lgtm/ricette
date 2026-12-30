@@ -1,5 +1,5 @@
 // Service worker del Libro di Ricette — generato, non modificare a mano.
-const VERSIONE = '60a08e5407';
+const VERSIONE = 'fef9ac193b';
 const GUSCIO = 'ricette-guscio-' + VERSIONE;
 const FOTO = 'ricette-foto';
 const BASE_FILES = ['./', 'manifest.json', 'icone/icona-180.png', 'icone/icona-192.png'];

@@ -161,7 +161,7 @@ body{
 .sugg button:hover, .sugg button.sel{background:var(--chip)}
 .sugg button small{color:var(--muted); margin-left:6px}
 .tag.quasi{background:transparent; border:1px dashed var(--border)}
-#quasi .gsez{position:relative}
+#quasi .gsez{position:relative; top:0}
 .cercaing{display:block; width:calc(100% - 36px); margin:2px 18px 12px; padding:10px 14px; font:inherit; font-size:.9rem;
   color:var(--text); background:var(--bg); border:1px solid var(--border); border-radius:999px}
 .cercaing:focus{outline:none; border-color:var(--accent)}
@@ -357,6 +357,8 @@ body.vindice .card .tag.t{white-space:nowrap}
 .tag.v{background:none; padding-left:0; padding-right:0; color:var(--gold-testo); font-weight:700}
 .empty{max-width:600px; margin:40px auto 80px; text-align:center; color:var(--muted)}
 .empty .big{font-size:3rem}
+#solo{display:flex; flex-wrap:wrap; gap:10px; justify-content:center}
+#solo .chip{min-height:44px}
 dialog#detail{
   width:min(960px,94vw); max-height:88vh; max-height:88dvh; border:1px solid var(--border); border-radius:22px;
   background:var(--bg2); color:var(--text); padding:0; box-shadow:var(--shadow); overscroll-behavior:contain;
@@ -678,6 +680,7 @@ footer{max-width:1200px; margin:0 auto; padding:20px 24px calc(40px + env(safe-a
   <div class="empty" id="empty" hidden>
     <div class="big">🍽️</div>
     <p>Nessuna ricetta corrisponde alla ricerca.<br>Prova ad allentare un filtro.</p>
+    <div id="solo"></div>
   </div>
 </main>
 
@@ -695,7 +698,7 @@ footer{max-width:1200px; margin:0 auto; padding:20px 24px calc(40px + env(safe-a
 <div class="scrim" id="scrim" hidden></div>
 <button class="fab" id="fabFiltri" hidden>☰ Filtri<span class="fbadge" id="fbadge" hidden>0</span></button>
 
-<footer>Aggiornato il 29/12/2026 · <span id="statoOffline"></span>
+<footer>Aggiornato il 30/12/2026 · <span id="statoOffline"></span>
   <span id="offlineTutto" hidden> · <button class="linkbtn" id="offlineBtn">Scarica tutte le foto per l'uso senza rete (circa 15 MB)</button></span>
   <span id="noteTutte" hidden> · <button class="linkbtn" id="noteBtn">Invia le mie note</button></span></footer>
 
@@ -795,6 +798,24 @@ const RX_DOLCI = 'dolc[ei]|dessert';
 const FINO_A = '(?:in |entro (?:i |le )?|sotto (?:i |le )?|(?:al )?massimo |max |(?:in )?meno di |non (?:piu|oltre) (?:di )?|fino a )?';
 const entro = min => ({label:'⏱️ entro ' + durata(min), test:r => r.tempoTot <= min, motivo:r => 'richiede ' + scriviTempo(r)});
 const SALATI = [0, 1, 2, 3];        // antipasti, primi, secondi, contorni e piatti unici
+/* Parole che ne valgono tante (dal 30/12/2026): "senza formaggio" toglie anche parmigiano e
+   ricotta, "legumi" trova fagioli e lenticchie. Si leggono gli ingredienti, non varianti e
+   note: una ricetta che propone il parmigiano come variante, di base e' senza. Un formaggio
+   nominato ("senza parmigiano") toglie solo quello. */
+const GRUPPI = [
+  {nome:'formaggio', rx:/^formaggi[o]?$/, label:'formaggio (anche ricotta e mascarpone)',
+    trova:/\b(?:formagg\w*|parmigiano|pecorin\w*|grana|mozzarell\w*|provol\w*|scamorz\w*|fontin\w*|gorgonzola|ricott\w*|mascarpone|philadelphia|robiol\w*|stracchin\w*|crescenza|squacquerone|caciocavall\w*|caciott\w*|cacioricotta|cacio|burrat\w*|stracciatella di burrata|fior ?di ?latte|sottilett\w*|gruvier\w*|groviera|emmental\w*|asiago|taleggio|brie|camembert|caprin\w*|feta|halloumi|cheddar|edamer|primosale|quartirolo|montasio)\b/},
+  {nome:'legumi', rx:/^legum[ei]$/, label:'legumi',
+    trova:/\b(?:legum[ei]|fagiol[oi]|borlotti|cannellini|cec[ei]|lenticchi[ae]|pisell\w*|fav[ae](?! di cacao| tonka)|lupini|cicerchi[ae]|edamame)\b/}];
+// la parola del gruppo che c'e' nella ricetta ("parmigiano"), o '' se non ce n'e'
+function delGruppo(r, g){
+  const m = r._gruppi || (r._gruppi = {});
+  if (m[g.nome] === undefined){
+    const testi = [...r.ingredienti.map(i => i.item || ''), ...r.ingredientiPrincipali];
+    m[g.nome] = testi.map(t => (norm(t).replace(/\bsenza\s+\S+/g, ' ').match(g.trova) || [''])[0]).find(Boolean) || '';
+  }
+  return m[g.nome];
+}
 const VOCABOLARIO = [
   {rx:FINO_A + '(?:(\\d{1,3}) ?(?:minuti|min)|(\\d{1,2}) ?(?:ore|ora|h)|(mezz\'ora|mezzora|mezza ora|un quarto d\'ora|un\'ora|un ora))', id:'t',
     crea:m => entro(m[1] ? +m[1] : m[2] ? m[2] * 60 : /mezz/.test(m[3]) ? 30 : /quarto/.test(m[3]) ? 15 : 60)},
@@ -814,7 +835,11 @@ const VOCABOLARIO = [
   {rx:'prim[oi]', id:'c', crea:() => capitolo(1)},
   {rx:'second[oi]', id:'c', crea:() => capitolo(2)},
   {rx:'contorn[oi]', id:'c', crea:() => capitolo(3)},
+  {rx:'(?:' + RX_DOLCI + ') (?:al|da|a) cucchiaio', id:'c', crea:() => ({label:'🍮 dolci al cucchiaio',
+    test:r => inCap(r, DOLCI) && nomeSez(DOLCI, r.cap[DOLCI]) === 'Dolci al cucchiaio', motivo:() => 'non è un dolce al cucchiaio'})},
   {rx:RX_DOLCI, id:'c', crea:() => capitolo(DOLCI)},
+  {rx:'(?:con (?:i )?|di |ai |coi )?legum[ie]', id:'g:legumi', gruppo:true, crea:() => ({label:'🫘 con legumi',
+    test:r => !!delGruppo(r, GRUPPI[1]), motivo:() => 'è senza legumi'})},
   {rx:'vegan[oaie]', id:'s', crea:() => ({label:'🌱 vegana', test:r => r.stile.includes('vegano'), motivo:() => 'non vegana'})},
   {rx:'vegetarian[oaie]', id:'s', crea:() => ({label:'🌱 vegetariana',
     test:r => r.stile.some(x => /vegetariano|vegano/.test(x)), motivo:() => 'non vegetariana'})},
@@ -842,12 +867,12 @@ const SENZA_MODO = [
 ].map(s => ({...s, rx:new RegExp('^(?:' + s.cosa + ')(?= |$)')}));
 const LEGA = new Set(['e', 'ed', 'o', 'ne']), ARTICOLI = new Set(['il', 'lo', 'la', 'i', 'gli', 'le', 'un', 'uno', 'una']);
 // parole che sono gia' un filtro ("veloce", "dolce"): dopo "senza burro e" non sono un'altra cosa da togliere
-const RX_FILTRO = new RegExp('^(?:' + VOCABOLARIO.map(v => v.rx).join('|') + ')(?= |$)');
+const RX_FILTRO = new RegExp('^(?:' + VOCABOLARIO.filter(v => !v.gruppo).map(v => v.rx).join('|') + ')(?= |$)');
 /* Che cosa si puo' togliere con "senza": un allergene, un modo di cucinare o un ingrediente che
    nel ricettario esiste davvero. Guarda l'inizio di `ws` (fino a quattro parole: "senza burro
    veloce" resta "senza burro" + "veloce") e dice quante ne prende; null se li' non c'e' niente.
-   Guarda le righe degli ingredienti cosi' come sono scritte: "senza formaggio" non toglie il
-   parmigiano. Un ingrediente dal nome piu' lungo vince sull'allergene o sul modo solo se in
+   Guarda le righe degli ingredienti cosi' come sono scritte, tranne che per i GRUPPI
+   ("formaggio", "legumi"), che valgono tutti i loro nomi. Un ingrediente dal nome piu' lungo vince sull'allergene o sul modo solo se in
    una ricetta e' scritto proprio cosi': "senza carne macinata" non e' "senza carne". */
 function cosaSenza(ws){
   let corto = null;
@@ -855,6 +880,8 @@ function cosaSenza(ws){
     const a = ws.slice(0, n).join(' '), al = ALLERGENI_FRASE[a];
     if (al) corto = {n, nome:a, id:'a:' + al, label:'🚫 senza ' + a, test:r => !r.allergeni.includes(al), motivo:() => 'contiene ' + a};
   }
+  const g = !corto && GRUPPI.find(x => x.rx.test(ws[0]));
+  if (g) corto = {n:1, nome:g.nome, id:'g:' + g.nome, label:'🚫 senza ' + g.label, test:r => !delGruppo(r, g), motivo:r => 'contiene ' + delGruppo(r, g)};
   if (!corto){
     const t = ws.join(' ');
     for (const s of SENZA_MODO){
@@ -929,6 +956,8 @@ function interpreta(frase){
   const vincoli = [], morbidi = [];
   // "senza glutine" filtra subito come le altre parole (in famiglia nessuna allergia vera, 22/11/2026);
   // le ricette che "possono contenere" l'allergene restano visibili, con l'avviso nella scheda
+  // "cosa faccio con gli albumi": la domanda non si cerca, gli albumi si'
+  frase = frase.replace(/^(?:che )?cosa (?:posso |si puo )?(?:faccio|fare|cucino|cucinare|preparo|preparare) con (?=\S)/, '');
   let resto = senzaQualcosa((' ' + frase + ' ').replace(/ +/g, ' '), vincoli);
   for (const v of VOCABOLARIO){
     resto = resto.replace(new RegExp(' (?:' + v.rx + ')(?= )', 'g'), (...m) => {
@@ -1013,6 +1042,8 @@ R.forEach(r => {
 const haIngrediente = (r, radici) => r._righe.some(s => radici.every(b => s.includes(b)));
 // lo stesso, ma con le parole una dopo l'altra, come si scrive il nome di un ingrediente
 const haFrase = (r, radici) => r._righe.some(s => s.some((_, k) => radici.every((b, j) => s[k + j] === b)));
+// "2 cucchiai di olio": il cucchiaio e' una misura, non un ingrediente, e non si cerca
+const senzaMisure = t => norm(t).replace(/\b(?:cucchiai(?:o|n[oi])?|bicchier(?:e|i|in[oi])|tazz(?:a|e|in[ae])|bustin[ae]|vasett[oi]|confezion[ei]|pizzic(?:o|hi)|manciat[ae])\b/g, ' ');
 // indice: per ogni ricetta, parola -> peso migliore; lo stesso per le radici
 const VOC = new Map();      // parola -> radice
 R.forEach(r => {
@@ -1025,7 +1056,7 @@ R.forEach(r => {
   }));
   metti(r.titolo, PESI.titolo);
   metti([...r.ingredientiPrincipali, ...r.pietanza, ...r.stile, r.cucina, r.regione, ...r.tecnica, ...r.occasione, r.persona || ''], PESI.tag);
-  metti(r.ingredienti.map(i => i.item || i.sub || ''), PESI.ingredienti);
+  metti(r.ingredienti.map(i => i.item ? senzaMisure(i.item) : i.sub || ''), PESI.ingredienti);
   metti(r.descrizione, PESI.descrizione);
   metti([...r.varianti, ...r.note], PESI.altro);
   r._e = esatte; r._r = radici;
@@ -1928,6 +1959,7 @@ function refresh(){
   $('#statShown').textContent = vista.length;
   $('#statTot').textContent = R.length;
   $('#empty').hidden = vista.length > 0;
+  renderSolo(q, vista);
   // il numero sul pulsante "Filtri": i filtri attivi (le parole cercate non contano)
   const nTok = qTokens().filter(eCodice).length;
   $('#fbadge').hidden = nTok === 0;
@@ -1944,8 +1976,8 @@ $('#qx').addEventListener('click', () => { clearTimeout(deb); $('#q').value = ''
 const ING_TUTTI = [...new Set(R.flatMap(r => r.ingredientiPrincipali))].sort((a, b) => a.localeCompare(b, 'it'));
 const PERSONE = [...new Set(R.map(r => r.persona).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'it'));
 const FILTRI_SUGG = ['veloce', 'facile', 'leggera', 'economica', 'vegetariana', 'vegana', 'estiva', 'invernale', 'per ospiti',
-  'per cena', 'aperitivo', 'della domenica', 'antipasto', 'primo', 'secondo', 'contorno', 'dolce',
-  'senza glutine', 'senza lattosio', 'senza uova', 'senza burro', 'senza zucchero', 'senza carne', 'senza forno', 'senza cottura', 'senza frutta a guscio'];
+  'per cena', 'aperitivo', 'della domenica', 'antipasto', 'primo', 'secondo', 'contorno', 'dolce', 'dolce al cucchiaio', 'legumi',
+  'senza glutine', 'senza lattosio', 'senza uova', 'senza burro', 'senza formaggio', 'senza zucchero', 'senza carne', 'senza forno', 'senza cottura', 'senza frutta a guscio'];
 let suggSel = -1;
 function suggerisci(){
   const el = $('#sugg'), v = $('#q').value;
@@ -2041,11 +2073,30 @@ $('#capito').addEventListener('click', e => {
   $('#q').value = $('#q').value.replace(/\s+/g, ' ').trim();
   refresh();
 });
+/* zero risultati con piu' parole: un bottone per ogni parola che da sola troverebbe qualcosa, con
+   quante ricette. Filtri e capitolo scelto restano. Niente si toglie da solo: "avanzi di pane"
+   non diventa "pane" senza chiederlo. */
+function renderSolo(q, vista){
+  const el = $('#solo');
+  const ws = vista.length ? [] : [...new Set(q.text.filter(w => !VUOTE.has(w) && !RIEMPITIVE.has(w)))];
+  el._q = q;
+  el.innerHTML = ws.length < 2 ? '' : ws.map(w => {
+    if (candidati(w).refuso) return '';
+    const n = R.filter(r => (capSel < 0 || inCap(r, capSel) && passaLiv2(r) && passaLiv3(r)) && matches(r, {...q, text:[w]})).length;
+    return n ? `<button class="chip" data-solo="${esc(w)}">Cerca solo «${esc(w)}» (${n})</button>` : '';
+  }).join('');
+}
+$('#solo').addEventListener('click', e => {
+  const b = e.target.closest('[data-solo]'); if (!b) return;
+  $('#q').value = [...$('#solo')._q.intenti.flatMap(v => v.frasi), b.dataset.solo].join(' ');
+  refresh();
+});
 /* corrispondenze parziali: ricette a cui manca un solo requisito della frase */
 function renderQuasi(q, vista){
   const el = $('#quasi');
   // solo quando i risultati sono pochi: altrimenti "quasi" diventa mezzo ricettario
-  if (!q.intenti.length || vista.length >= 8){ el.innerHTML = ''; return; }
+  // e con un requisito solo ("legumi") sarebbe tutto quello che non c'entra
+  if (!q.intenti.length || vista.length >= 8 || (q.intenti.length === 1 && !q.text.length)){ el.innerHTML = ''; return; }
   const dentro = new Set(vista);
   const quasi = [];
   for (const r of R){
@@ -2544,7 +2595,7 @@ if ('serviceWorker' in navigator && location.protocol.startsWith('http')){
     $('#statoOffline').textContent = 'foto scaricate: il ricettario funziona senza rete';
   });
   // chi tiene il sito aperto a lungo (dall'icona non c'e' il tasto ricarica) viene avvisato se esce una versione nuova
-  const VERSIONE_PAGINA = '60a08e5407';
+  const VERSIONE_PAGINA = 'fef9ac193b';
   let ultimoControllo = Date.now();
   const controllaVersione = async () => {
     if (document.visibilityState !== 'visible' || Date.now() - ultimoControllo < 30 * 60 * 1000) return;
